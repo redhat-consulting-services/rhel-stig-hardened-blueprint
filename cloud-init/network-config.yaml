@@ -1,0 +1,12 @@
+# rhel98-stig-virtual network-config (v2). The key is the guest's interface name;
+# match: name is ignored on RHEL. More examples: README.md in this folder.
+version: 2
+ethernets:
+  enp1s0:
+    addresses: [10.0.0.10/24]
+    routes:
+      - to: default
+        via: 10.0.0.1
+    nameservers:
+      addresses: [10.0.0.2, 10.0.0.3]
+      search: [example.com]

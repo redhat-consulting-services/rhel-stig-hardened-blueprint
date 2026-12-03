@@ -1,0 +1,12 @@
+# Virtual-image overlay on files/stig-exclusions.
+#   bare rule ID  = add to the base list
+#   !rule ID      = drop from the base list
+# Applied by tools/make-tailoring.py for blueprints/rhel98-stig-virtual.toml.
+# Every entry here must also be in exceptions.md.
+
+# Needed to join Active Directory (exceptions.md). The crypto policy is FIPS:AD-SUPPORT:STIG (files/stig-variables-virtual). This
+# rule's OVAL accepts only ^FIPS$ or FIPS plus ONE of OSPP|NO-SHA1|NO-CAMELLIA|
+# ECDHE-ONLY|STIG, and has no remediation, so it fails by design. DISA's check
+# text (RHEL-09-215105) allows AD-SUPPORT when AD support is documented as an
+# operational requirement with the ISSO.
+xccdf_org.ssgproject.content_rule_fips_crypto_subpolicy

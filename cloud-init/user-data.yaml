@@ -1,0 +1,51 @@
+#cloud-config
+# rhel98-stig-virtual user-data.
+# Explanations and optional snippets: README.md in this folder.
+
+hostname: myhost
+fqdn: myhost.example.com
+prefer_fqdn_over_hostname: true
+timezone: UTC
+
+users:
+  - name: localadmin
+    lock_passwd: false        # REQUIRED, or cloud-init locks localadmin's password
+    ssh_authorized_keys:
+      - ssh-rsa AAAA...CHANGE_ME localadmin@<area>
+
+ssh_pwauth: true
+
+ntp:
+  enabled: true
+  ntp_client: chrony
+  servers:
+    - ntp1.example.com
+    - ntp2.example.com
+
+write_files:
+  - path: /boot/grub2/user.cfg
+    owner: root:root
+    permissions: "0600"
+    content: |
+      GRUB2_PASSWORD=grub.pbkdf2.sha512.10000.CHANGE_ME
+
+  - path: /usr/local/sbin/grow-pv
+    owner: root:root
+    permissions: "0750"
+    content: |
+      #!/bin/bash
+      PV=$(pvs --noheadings -o pv_name | head -1 | tr -d ' ')
+      DISK=/dev/$(lsblk -dno pkname "$PV")
+      PART=${PV##*[!0-9]}
+      growpart "$DISK" "$PART" || true
+      pvresize "$PV"
+
+runcmd:
+  - [/usr/local/sbin/grow-pv]
+  - [sh, -c, 'grep -q user.cfg /boot/grub2/grub.cfg || grub2-mkconfig -o /boot/grub2/grub.cfg']
+  - [sh, -c, 'printf "network:\n  config: disabled\n" > /etc/cloud/cloud.cfg.d/99-host-setup-network-lock.cfg']
+  - [touch, /etc/cloud/cloud-init.disabled]
+  - [sh, -c, 'aide --init >/dev/null && mv -f /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz']
+  - [touch, /etc/host-setup.done]
+
+final_message: "rhel98-stig cloud-init done after $UPTIME seconds"

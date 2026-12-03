@@ -1,0 +1,13 @@
+# XCCDF variable overrides for blueprints/rhel98-stig-virtual.toml.
+#   <full xccdf value id> = <value>
+# Applied by tools/make-tailoring.py on top of files/stig-variables (if present).
+# Keep in step with files/stig-variables-desktop and exceptions.md.
+
+# Active Directory interop: AD-SUPPORT adds HMAC-SHA1 to Kerberos, i.e. the
+# aes256/aes128-cts-hmac-sha1-96 enctypes - the strongest AD speaks. STIG's default is fips_stig (FIPS:STIG).
+# Works because fips_custom_stig_sub_policy (writes STIG.pmod, hardcodes
+# "--set FIPS:STIG") comes BEFORE configure_crypto_policy (--set <this value>) in
+# the SSG 0.1.81 datastream, so this value is what remediation leaves in place.
+# The cost is fips_crypto_subpolicy, which accepts FIPS plus one sub-policy only;
+# see files/stig-exclusions-virtual.
+xccdf_org.ssgproject.content_value_var_system_crypto_policy = FIPS:AD-SUPPORT:STIG

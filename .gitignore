@@ -1,0 +1,27 @@
+# Private maintainer notes — never push
+WORKLOG.md
+hardening.md
+CLAUDE.local.md
+.claude/settings.local.json
+
+# Filled-in copies of the templates (password hashes, keys, tokens) belong in a vault
+*.filled.toml
+*.local.toml
+*.local.yaml
+blueprints/private/
+cloud-init/private/
+
+# Build outputs
+*.iso
+*.ova
+*.vmdk
+*.qcow2
+*.tar
+
+# Editor / OS / Python
+.DS_Store
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+*.swp

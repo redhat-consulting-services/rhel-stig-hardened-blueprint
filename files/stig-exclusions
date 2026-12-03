@@ -1,0 +1,29 @@
+# STIG rules deselected from xccdf_org.ssgproject.content_profile_stig.
+#
+# CANONICAL list. tools/make-tailoring.py turns this plus files/etc_issue into the
+# JSON tailoring embedded in all three blueprints. Previously these lived in three
+# separate `unselected` arrays; don't put them back.
+#
+# Every entry here must also appear in exceptions.md, with its reason - an
+# undocumented exclusion reads as a scan failure to the consumer.
+# Rule IDs come from `oscap xccdf generate guide --profile ...` on a RHEL host
+# (CLAUDE.md has the full command), never from memory. Not `oscap info --profile`:
+# it prints no rules at all.
+#
+# Never add enable_fips_mode.
+
+# svc-satellite is key-only and cannot re-authenticate for sudo
+xccdf_org.ssgproject.content_rule_sudo_remove_nopasswd
+
+# AIDE database is built per host, not baked into the image
+xccdf_org.ssgproject.content_rule_aide_build_database
+
+# Kerberos SSH login is required here; STIG wants GSSAPI off
+xccdf_org.ssgproject.content_rule_sshd_disable_gssapi_auth
+
+# Satellite remote execution runs Ansible, which stages and executes its modules
+# from ~/.ansible/tmp - that is /home/svc-satellite/.ansible/tmp here. noexec on
+# /home breaks every REX job, and would also block users' ~/.local/bin tooling.
+# Note this is NOT the /var case: STIG never asks for noexec on /var (it selects
+# only mount_option_var_nodev), so refusing that one needs no exclusion.
+xccdf_org.ssgproject.content_rule_mount_option_home_noexec

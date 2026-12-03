@@ -1,0 +1,760 @@
+name = "rhel98-stig-virtual"
+description = "RHEL 9.8 DISA STIG for virtual machines: VMware (ova/vmdk) and KVM / OpenShift Virtualization (qcow2). Configured with cloud-init or host-setup."
+version = "5.0.0"
+
+# Template. Copy per area, fill in every placeholder, bump version. See BUILD.md.
+# One blueprint, several image types. The image type adds its own guest agent
+# (ova/vmdk: open-vm-tools, qcow2: qemu-guest-agent), so neither is listed here.
+# Build:  composer-cli compose start rhel98-stig-virtual ova        (VMware; or: vmdk)
+#         composer-cli compose start rhel98-stig-virtual qcow2      (KVM / OpenShift)
+
+# --- Packages ---------------------------------------------------------------
+[[packages]]
+name = "openscap-scanner"
+version = "*"
+
+[[packages]]
+name = "scap-security-guide"
+version = "*"
+
+[[packages]]
+name = "aide"
+version = "*"
+
+[[packages]]
+name = "audit"
+version = "*"
+
+[[packages]]
+name = "chrony"
+version = "*"
+
+[[packages]]
+name = "NetworkManager-tui"
+version = "*"
+
+[[packages]]
+name = "iproute"
+version = "*"
+
+[[packages]]
+name = "cloud-utils-growpart"
+version = "*"
+
+# Admin tools: nc, tab completion, vim (vim-enhanced is the package that ships /usr/bin/vim)
+[[packages]]
+name = "nmap-ncat"
+version = "*"
+
+[[packages]]
+name = "bash-completion"
+version = "*"
+
+[[packages]]
+name = "vim-enhanced"
+version = "*"
+
+# KVM: NoCloud / OpenShift. VMware: open-vm-tools hands vSphere customization specs
+# to cloud-init (no Perl engine), and guestinfo user-data is read directly.
+[[packages]]
+name = "cloud-init"
+version = "*"
+
+# --- Enterprise identity (joins are done day-2) -----------------------------
+# AD: realm join. IdM: ipa-client-install. Both sets ship on every VM so one
+# image serves either directory.
+[[packages]]
+name = "realmd"
+version = "*"
+
+[[packages]]
+name = "adcli"
+version = "*"
+
+[[packages]]
+name = "sssd"
+version = "*"
+
+[[packages]]
+name = "oddjob"
+version = "*"
+
+[[packages]]
+name = "oddjob-mkhomedir"
+version = "*"
+
+[[packages]]
+name = "samba-common-tools"
+version = "*"
+
+[[packages]]
+name = "krb5-workstation"
+version = "*"
+
+# IdM client. Pulls in sssd, krb5-workstation and oddjob-mkhomedir as well.
+[[packages]]
+name = "ipa-client"
+version = "*"
+
+# --- Generic settings -------------------------------------------------------
+# FIPS 140-3. This is the ONLY thing that turns FIPS mode on: the STIG profile's
+# sysctl_crypto_fips_enabled rule has an OVAL check and no remediation at all, so
+# remediation can detect FIPS but can never enable it. SSG's own text: "Enabling
+# FIPS mode on a preexisting system is not supported ... a permanent finding".
+# osbuild turns this into fips=1 PLUS boot=UUID=<boot> on the kernel line, adds the
+# dracut fips module and regenerates the initramfs - the boot= part is required
+# because /boot is a separate partition here, and is the bit hand-editing gets wrong.
+[customizations]
+fips = true
+
+# osbuild's vmdk/ova and qcow2 image types hardcode net.ifnames=0 (Red Hat's cloud-image
+# convention), which names NICs eth0, eth1... by probe order. Blueprint "append" lands
+# after the image type's options and systemd takes the last value, so this restores
+# predictable PCI-slot names (ens192 on VMware, enp1s0 on KVM), the same as bare metal.
+# The cloud-init network-config examples key profiles by those names - drop this line
+# and they silently never activate. Do not add it to image-installer blueprints: that
+# image type doesn't set net.ifnames=0.
+[customizations.kernel]
+append = "net.ifnames=1"
+
+[customizations.timezone]
+timezone = "UTC"
+
+[customizations.locale]
+languages = ["en_US.UTF-8"]
+keyboard = "us"
+
+# --- Credentials - how to generate these: BUILD.md, "Prepare a blueprint" ---
+# Keys must NOT be Ed25519: FIPS 140-3 rejects it and locks localadmin out.
+
+[[customizations.user]]
+name = "localadmin"
+groups = ["wheel"]
+password = "$6$CHANGE_ME"
+key = "ssh-rsa AAAA...CHANGE_ME localadmin@<area>"
+
+# Satellite REX account: key-only by design. Never give it a password or wheel.
+[[customizations.user]]
+name = "svc-satellite"
+description = "Red Hat Satellite remote execution"
+key = "ssh-rsa AAAA...CHANGE_ME foreman-proxy@<satellite-or-capsule>"
+
+[customizations.services]
+enabled = ["sshd", "chronyd", "firewalld", "auditd"]
+# sssd.service ships enabled by sssd-common's preset, but STIG writes an
+# /etc/sssd/sssd.conf with no [domain/...] section - so it exits 4 on every boot
+# ("No domain is enabled"; systemd mislabels code 4 as NOPERMISSION). STIG has no
+# service_sssd_enabled rule, so turning it off costs nothing. Disabled, NOT masked:
+# realm join needs to be able to enable it.
+disabled = ["sssd"]
+
+[customizations.firewall.services]
+enabled = ["ssh"]
+
+# --- STIG disk layout - sizes and rationale in BUILD.md ---------------------
+# Must be [customizations.disk]; mixing with [[customizations.filesystem]] is rejected.
+[[customizations.disk.partitions]]
+type = "plain"
+label = "boot"
+mountpoint = "/boot"
+fs_type = "xfs"
+minsize = "1 GiB"
+
+[[customizations.disk.partitions]]
+type = "lvm"
+name = "rootvg"
+minsize = "60 GiB"
+
+[[customizations.disk.partitions.logical_volumes]]
+name = "rootlv"
+mountpoint = "/"
+fs_type = "xfs"
+minsize = "12 GiB"
+
+[[customizations.disk.partitions.logical_volumes]]
+name = "homelv"
+mountpoint = "/home"
+fs_type = "xfs"
+minsize = "10 GiB"
+
+[[customizations.disk.partitions.logical_volumes]]
+name = "varlv"
+mountpoint = "/var"
+fs_type = "xfs"
+minsize = "10 GiB"
+
+[[customizations.disk.partitions.logical_volumes]]
+name = "varloglv"
+mountpoint = "/var/log"
+fs_type = "xfs"
+minsize = "5 GiB"
+
+[[customizations.disk.partitions.logical_volumes]]
+name = "auditlv"
+mountpoint = "/var/log/audit"
+fs_type = "xfs"
+minsize = "5 GiB"
+
+[[customizations.disk.partitions.logical_volumes]]
+name = "tmplv"
+mountpoint = "/tmp"
+fs_type = "xfs"
+minsize = "4 GiB"
+
+[[customizations.disk.partitions.logical_volumes]]
+name = "vartmplv"
+mountpoint = "/var/tmp"
+fs_type = "xfs"
+minsize = "4 GiB"
+
+[[customizations.disk.partitions.logical_volumes]]
+name = "swaplv"
+fs_type = "swap"
+minsize = "4 GiB"
+
+# --- DISA STIG remediation, applied at build time. Includes FIPS 140-3. -----
+[customizations.openscap]
+datastream = "/usr/share/xml/scap/ssg/content/ssg-rhel9-ds.xml"
+profile_id = "xccdf_org.ssgproject.content_profile_stig"
+
+# Exceptions and the custom banner both live in the embedded JSON tailoring below
+# (/etc/stig-tailoring.json). composer's [customizations.openscap.tailoring] can
+# only select/unselect rules - it has no way to override an XCCDF variable, which
+# the banner needs - and the two tailoring styles are mutually exclusive.
+# Reasons and the POA&M note: README, "Verifying compliance".
+# Canonical sources: files/stig-exclusions, files/etc_issue. Never add enable_fips_mode.
+[customizations.openscap.json_tailoring]
+profile_id = "xccdf_org.ssgproject.content_profile_stig_tailored"
+filepath = "/etc/stig-tailoring.json"
+
+# --- host-setup, Satellite sudo rule, login hint ---------------------------
+[[customizations.files]]
+path = "/usr/local/sbin/host-setup"
+mode = "0750"
+user = "root"
+group = "root"
+data = '''
+#!/bin/bash
+# host-setup - first-login host identity for the STIG base image.
+# Works on VMware, KVM and bare metal. Every step is optional; safe to re-run.
+#
+#   sudo host-setup            interactive menu
+#   sudo host-setup --status   show current state and exit
+#   sudo host-setup --skip     mark host as set up (cloud-init / VMware did it)
+#
+# Finishing (q or --skip) locks cloud-init network config and disables cloud-init
+# for future boots, so it can't overwrite the network on the next reboot.
+
+set -uo pipefail
+
+DONE_MARK=/etc/host-setup.done
+CI_NET_LOCK=/etc/cloud/cloud.cfg.d/99-host-setup-network-lock.cfg
+CI_DISABLED=/etc/cloud/cloud-init.disabled
+# STIG separate mounts and required options (bare-metal installs get these by hand)
+STIG_MOUNTS=("/home:nodev,nosuid" "/tmp:nodev,nosuid,noexec" "/var:nodev,nosuid"
+            "/var/tmp:nodev,nosuid,noexec" "/var/log:nodev,nosuid,noexec"
+            "/var/log/audit:nodev,nosuid,noexec" "/dev/shm:nodev,nosuid,noexec")
+STIG_KARGS="audit=1 audit_backlog_limit=8192 fips=1"
+CHANGED=0
+IFACES=()
+SEL=""
+
+[[ $EUID -eq 0 ]] || { echo "Run with sudo: sudo host-setup"; exit 1; }
+
+# ---------- helpers ----------------------------------------------------------
+bold()  { printf '\e[1m%s\e[0m\n' "$*"; }
+warn()  { printf '\e[33m%s\e[0m\n' "$*"; }
+pause() { read -rp $'\nPress Enter to continue...' _; }
+
+# ask "prompt" [default]  -> echoes answer (prompt goes to stderr via read -p)
+ask() {
+  local p=$1 d=${2:-} r
+  if [[ -n $d ]]; then read -rp "$p [$d]: " r; echo "${r:-$d}"
+  else read -rp "$p: " r; echo "$r"; fi
+}
+
+yesno() { local r; read -rp "$1 [y/N]: " r; [[ $r == [yY]* ]]; }
+
+ssh_warn() {
+  [[ -n ${SSH_CONNECTION:-} ]] && warn "WARNING: you are on SSH - network changes may drop this session. Console is safer."
+}
+
+# cloud-init re-renders network config on later boots until it is told not to.
+# Lock it as soon as NetworkManager config is changed by hand.
+lock_ci_network() {
+  [[ -d /etc/cloud/cloud.cfg.d ]] || return 0
+  [[ -e $CI_NET_LOCK ]] && return 0
+  printf '%s\n' "# Written by host-setup: NetworkManager owns the network config from now on." \
+    "network:" "  config: disabled" > "$CI_NET_LOCK"
+  restorecon "$CI_NET_LOCK" 2>/dev/null
+  CHANGED=1
+  echo "cloud-init network config locked ($CI_NET_LOCK)."
+}
+
+# Stop cloud-init from running on future boots (first-boot setup is done).
+disable_ci() {
+  [[ -d /etc/cloud ]] || return 0
+  lock_ci_network
+  if [[ ! -e $CI_DISABLED ]]; then
+    touch "$CI_DISABLED"; CHANGED=1
+    echo "cloud-init disabled for future boots (re-enable: rm $CI_DISABLED)."
+  fi
+}
+
+altnames() { ip link show dev "$1" 2>/dev/null | awk '/altname/{print $2}' | paste -sd, -; }
+
+# ---------- status -----------------------------------------------------------
+show_status() {
+  local virt grub dns ntp ip4
+  virt=$(systemd-detect-virt 2>/dev/null || true); [[ $virt == none || -z $virt ]] && virt="bare metal"
+  if [[ ! -s /boot/grub2/user.cfg ]]; then grub="NOT set"
+  elif grub_reads_pw; then grub="set"
+  else grub="set but NOT enforced (run option 5)"; fi
+  dns=$(awk '/^nameserver/{print $2}' /etc/resolv.conf 2>/dev/null | paste -sd' ' -)
+  ntp=$(awk '/^(server|pool)[[:space:]]/{print $2}' /etc/chrony.conf 2>/dev/null | paste -sd' ' -)
+  ip4=$(ip -4 -br addr show scope global 2>/dev/null | awk '{print $1"="$3}' | paste -sd' ' -)
+
+  echo
+  bold "Current state"
+  echo "  Platform : $virt"
+  echo "  Hostname : $(hostnamectl hostname 2>/dev/null || hostname)"
+  echo "  IPv4     : ${ip4:-none}"
+  echo "  DNS      : ${dns:-none}"
+  echo "  NTP      : ${ntp:-none}"
+  echo "  GRUB pw  : $grub"
+  if [[ -d /etc/cloud ]]; then
+    if [[ -e $CI_DISABLED ]]; then echo "  cloud-init: disabled"
+    elif [[ -e $CI_NET_LOCK ]]; then echo "  cloud-init: active, network locked"
+    else echo "  cloud-init: active (may re-apply network on reboot until setup is finished)"; fi
+  fi
+  if [[ -e /var/lib/aide/aide.db.gz ]]; then echo "  AIDE db  : present"; else warn "  AIDE db  : MISSING - built on finish (or option 8)"; fi
+  if [[ $(cat /proc/sys/crypto/fips_enabled 2>/dev/null) == 1 ]]; then echo "  FIPS     : enabled"
+  else warn "  FIPS     : DISABLED - STIG requires FIPS 140-3; boot with fips=1"; fi
+  local n; n=$(stig_check | wc -l)
+  if (( n )); then warn "  STIG mnt : $n issue(s) - run option 9"; else echo "  STIG mnt : ok"; fi
+  [[ -e $DONE_MARK ]] && echo "  Setup    : marked done $(date -r "$DONE_MARK" '+%F %R')"
+  [[ -d /var/lib/cloud/instance ]] && warn "  Note: cloud-init has run - hostname/network may already be configured."
+  [[ -d /var/log/vmware-imc ]]     && warn "  Note: VMware guest customization has run - hostname/network may already be configured."
+}
+
+# ---------- interfaces -------------------------------------------------------
+list_ifaces() {
+  local path dev i=0 alt mac state drv ip4 con
+  IFACES=()
+  echo
+  bold "Network interfaces"
+  for path in /sys/class/net/*; do
+    dev=${path##*/}
+    [[ $dev == lo ]] && continue
+    i=$((i+1)); IFACES+=("$dev")
+    alt=$(altnames "$dev")
+    mac=$(cat "$path/address" 2>/dev/null)
+    state=$(cat "$path/operstate" 2>/dev/null)
+    if [[ -e $path/device/driver ]]; then drv=$(basename "$(readlink -f "$path/device/driver")")
+    else drv="virtual"; fi
+    ip4=$(ip -4 -o addr show dev "$dev" 2>/dev/null | awk '{print $4}' | paste -sd, -)
+    con=$(nmcli -g GENERAL.CONNECTION device show "$dev" 2>/dev/null)
+    printf '  %2d) %s' "$i" "$dev"
+    [[ -n $alt ]] && printf '  (altnames: %s)' "$alt"
+    printf '\n      mac %s | %s | driver %s | ipv4 %s | conn %s\n' \
+      "${mac:--}" "${state:--}" "$drv" "${ip4:--}" "${con:--}"
+  done
+  (( i == 0 )) && echo "  (none found)"
+}
+
+# pick_iface -> sets SEL; accepts number, name or altname
+pick_iface() {
+  local r d
+  SEL=""
+  list_ifaces
+  (( ${#IFACES[@]} )) || return 1
+  read -rp $'\nInterface (number, name or altname; Enter = cancel): ' r
+  [[ -z $r ]] && return 1
+  if [[ $r =~ ^[0-9]+$ ]] && (( r >= 1 && r <= ${#IFACES[@]} )); then
+    SEL=${IFACES[r-1]}; return 0
+  fi
+  for d in "${IFACES[@]}"; do
+    if [[ $d == "$r" ]] || altnames "$d" | tr ',' '\n' | grep -qx -- "$r"; then
+      SEL=$d; return 0
+    fi
+  done
+  warn "No such interface: $r"; return 1
+}
+
+# con_for DEV -> echoes NM connection name for DEV, creating one if needed
+con_for() {
+  local dev=$1 con name
+  con=$(nmcli -g GENERAL.CONNECTION device show "$dev" 2>/dev/null)
+  if [[ -z $con ]]; then
+    while read -r name; do
+      [[ $(nmcli -g connection.interface-name con show "$name" 2>/dev/null) == "$dev" ]] && { con=$name; break; }
+    done < <(nmcli -g NAME con show 2>/dev/null)
+  fi
+  if [[ -z $con ]]; then
+    nmcli con add type ethernet ifname "$dev" con-name "$dev" >/dev/null && con=$dev
+  fi
+  echo "$con"
+}
+
+apply_con() { # apply_con CON DEV
+  nmcli device reapply "$2" >/dev/null 2>&1 || nmcli con up "$1" >/dev/null
+  ip -4 -br addr show dev "$2"
+}
+
+# ---------- steps ------------------------------------------------------------
+step_hostname() {
+  local cur h
+  cur=$(hostnamectl hostname 2>/dev/null || hostname)
+  h=$(ask "Hostname (FQDN), Enter = keep" "$cur")
+  [[ $h == "$cur" ]] && return
+  if [[ ! $h =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then warn "Invalid hostname."; return; fi
+  hostnamectl set-hostname "$h" && CHANGED=1 && echo "Hostname set to $h"
+}
+
+step_network() {
+  local con m addr gw
+  ssh_warn
+  pick_iface || return
+  con=$(con_for "$SEL")
+  [[ -n $con ]] || { warn "Could not find or create a connection for $SEL"; return; }
+  echo
+  bold "$SEL  (connection: $con)"
+  echo "  method=$(nmcli -g ipv4.method con show "$con")  addr=$(nmcli -g ipv4.addresses con show "$con")  gw=$(nmcli -g ipv4.gateway con show "$con")"
+  read -rp "IPv4: [s]tatic, [d]hcp, [o]ff, Enter = cancel: " m
+  case $m in
+    s|S)
+      addr=$(ask "Address/prefix (e.g. 10.0.0.10/24)")
+      [[ $addr =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]] || { warn "Invalid address."; return; }
+      gw=$(ask "Gateway (Enter = none, e.g. for storage/backend NICs)")
+      nmcli con mod "$con" ipv4.method manual ipv4.addresses "$addr" ipv4.gateway "$gw" \
+        ipv4.never-default "$([[ -z $gw ]] && echo yes || echo no)" connection.autoconnect yes ;;
+    d|D)
+      nmcli con mod "$con" ipv4.method auto ipv4.addresses "" ipv4.gateway "" \
+        ipv4.never-default no connection.autoconnect yes ;;
+    o|O)
+      nmcli con mod "$con" ipv4.method disabled ipv4.addresses "" ipv4.gateway "" ;;
+    *) return ;;
+  esac
+  apply_con "$con" "$SEL" && CHANGED=1
+  lock_ci_network
+}
+
+step_dns() {
+  local con dns search
+  pick_iface || return
+  con=$(con_for "$SEL")
+  [[ -n $con ]] || { warn "Could not find or create a connection for $SEL"; return; }
+  echo "  on $con : dns=$(nmcli -g ipv4.dns con show "$con")  search=$(nmcli -g ipv4.dns-search con show "$con")"
+  dns=$(ask "DNS servers, space separated (Enter = cancel)")
+  [[ -z $dns ]] && return
+  search=$(ask "Search domain(s), space separated (Enter = none)")
+  nmcli con mod "$con" ipv4.dns "${dns// /,}" ipv4.dns-search "${search// /,}" ipv4.ignore-auto-dns yes
+  apply_con "$con" "$SEL" >/dev/null && CHANGED=1
+  lock_ci_network
+  echo "resolv.conf now: $(awk '/^nameserver/{print $2}' /etc/resolv.conf | paste -sd' ' -)"
+}
+
+step_ntp() {
+  local ntp s
+  echo "  current: $(awk '/^(server|pool)[[:space:]]/{print $2}' /etc/chrony.conf | paste -sd' ' -)"
+  ntp=$(ask "NTP servers, space separated (Enter = cancel)")
+  [[ -z $ntp ]] && return
+  [[ -e /etc/chrony.conf.orig ]] || cp -a /etc/chrony.conf /etc/chrony.conf.orig
+  sed -i -E '/^(server|pool)[[:space:]]/d' /etc/chrony.conf
+  for s in $ntp; do echo "server $s iburst" >> /etc/chrony.conf; done
+  restorecon /etc/chrony.conf 2>/dev/null
+  systemctl restart chronyd && CHANGED=1
+  sleep 3; chronyc sources 2>/dev/null
+}
+
+# osbuild writes its own grub.cfg, which never reads user.cfg: a password set by
+# grub2-setpassword or cloud-init is stored but never asked for. Regenerating
+# with RHEL's template (/etc/grub.d/01_users) fixes that. Kernel args live in the
+# BLS entries, which grub2-mkconfig on RHEL 9.3+ leaves alone.
+grub_reads_pw() { grep -q 'user\.cfg' /boot/grub2/grub.cfg 2>/dev/null; }
+
+grub_enforce_pw() {
+  grub_reads_pw && return 0
+  if ! grep -q '^GRUB_ENABLE_BLSCFG=true' /etc/default/grub 2>/dev/null; then
+    echo "  /etc/default/grub has no GRUB_ENABLE_BLSCFG=true - not regenerating grub.cfg."
+    return 1
+  fi
+  grub2-mkconfig -o /boot/grub2/grub.cfg >/dev/null 2>&1 && CHANGED=1
+  grub_reads_pw || { echo "  grub2-mkconfig did not enable the password."; return 1; }
+  grubby --info=DEFAULT 2>/dev/null | grep -q 'fips=1' \
+    || echo "  WARNING: fips=1 missing from the default boot entry - check before rebooting."
+}
+
+step_grub() {
+  if [[ -s /boot/grub2/user.cfg ]]; then
+    if grub_reads_pw; then
+      yesno "GRUB password already set. Change it?" || return
+    elif ! yesno "GRUB password is set but GRUB doesn't ask for it. Change it too?"; then
+      grub_enforce_pw; return
+    fi
+  fi
+  grub2-setpassword && CHANGED=1 && grub_enforce_pw
+}
+
+# stig_check -> one line per problem (separate mounts, mount options, kernel args)
+stig_check() {
+  local e mp want opts o
+  for e in "${STIG_MOUNTS[@]}"; do
+    mp=${e%%:*}; want=${e#*:}
+    if ! opts=$(findmnt -no OPTIONS --mountpoint "$mp" 2>/dev/null) || [[ -z $opts ]]; then
+      echo "$mp: not a separate mount"; continue
+    fi
+    for o in ${want//,/ }; do [[ ",$opts," == *",$o,"* ]] || echo "$mp: missing $o"; done
+  done
+  for o in $STIG_KARGS; do grep -qw -- "$o" /proc/cmdline || echo "kernel: missing $o"; done
+}
+
+step_stig() {
+  local issues e mp want o line
+  issues=$(stig_check)
+  if [[ -z $issues ]]; then echo "STIG mounts, options and kernel arguments: ok"; return; fi
+  echo; bold "STIG mount/boot issues"; sed 's/^/  /' <<<"$issues"
+  if grep -q 'not a separate mount' <<<"$issues" && ! grep -q '^/dev/shm: not' <<<"$issues"; then
+    warn "  Missing separate mounts can't be fixed here - reinstall with the STIG partition layout (see README)."
+  fi
+  yesno "Fix mount options, /dev/shm and kernel arguments now?" || return
+  [[ -e /etc/fstab.orig ]] || cp -a /etc/fstab /etc/fstab.orig
+  for e in "${STIG_MOUNTS[@]}"; do
+    mp=${e%%:*}; want=${e#*:}
+    if [[ $mp == /dev/shm ]] && ! awk '$2=="/dev/shm"{f=1} END{exit !f}' /etc/fstab; then
+      echo "tmpfs /dev/shm tmpfs defaults,$want 0 0" >> /etc/fstab
+    fi
+    awk '$2==mp' mp="$mp" /etc/fstab | grep -q . || continue
+    for o in ${want//,/ }; do
+      awk -v mp="$mp" -v o="$o" 'BEGIN{OFS="\t"} $1!~/^#/ && $2==mp { n=split($4,a,","); f=0; for(i=1;i<=n;i++) if(a[i]==o) f=1; if(!f) $4=$4","o } {print}' \
+        /etc/fstab > /etc/fstab.new && cat /etc/fstab.new > /etc/fstab && rm -f /etc/fstab.new
+    done
+    findmnt --mountpoint "$mp" >/dev/null && mount -o remount "$mp"
+  done
+  systemctl daemon-reload
+  for o in $STIG_KARGS; do
+    grep -qw -- "$o" /proc/cmdline || { grubby --update-kernel=ALL --args="$STIG_KARGS"; line=1; break; }
+  done
+  CHANGED=1
+  echo; bold "After fix"; stig_check | sed 's/^/  /'
+  [[ -n ${line:-} ]] && warn "Kernel arguments added - reboot to activate them."
+}
+
+step_aide() {
+  echo "Rebuilding AIDE database (takes a few minutes)..."
+  aide --init >/dev/null && mv -f /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz \
+    && echo "AIDE baseline updated." && CHANGED=0
+}
+
+finish() {
+  disable_ci
+  if [[ ! -e /var/lib/aide/aide.db.gz ]]; then
+    echo "No AIDE database yet (not built into the image) - building the first baseline."
+    step_aide
+  elif (( CHANGED )); then
+    read -rp "Configuration changed - rebaseline AIDE now? [Y/n]: " r
+    [[ $r == [nN]* ]] || step_aide
+  fi
+  touch "$DONE_MARK"
+  echo "Host marked as set up. Re-run 'sudo host-setup' any time."
+  local u=${SUDO_USER:-localadmin}
+  if yesno "Change the password for '$u' now (every host starts with the image default)?"; then
+    passwd "$u"
+  else
+    echo "Reminder: change it before going into service: sudo passwd $u"
+  fi
+  exit 0
+}
+
+# ---------- main -------------------------------------------------------------
+case ${1:-} in
+  --status) show_status; exit 0 ;;
+  --skip)   disable_ci; [[ -e /var/lib/aide/aide.db.gz ]] || step_aide
+            touch "$DONE_MARK"; echo "Marked as set up."; exit 0 ;;
+  -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+  "") ;;
+  *) echo "Unknown option: $1 (try --help)"; exit 1 ;;
+esac
+
+while true; do
+  show_status
+  cat <<'EOF'
+
+  1) Hostname
+  2) Network   - IPv4 per interface (static / DHCP / off)
+  3) DNS       - per interface
+  4) NTP       - chrony servers
+  5) GRUB password
+  6) Advanced network (nmtui: bonds, VLANs, bridges, teams)
+  7) List interfaces
+  8) Rebaseline AIDE
+  9) STIG mount/boot check & fix (bare-metal installs)
+  q) Finish (lock cloud-init, mark host as set up)
+EOF
+  read -rp $'\nChoice: ' c
+  case $c in
+    1) step_hostname ;;
+    2) step_network ;;
+    3) step_dns ;;
+    4) step_ntp ;;
+    5) step_grub ;;
+    6) ssh_warn; nmtui; CHANGED=1; lock_ci_network ;;
+    7) list_ifaces; pause ;;
+    8) step_aide ;;
+    9) step_stig ;;
+    q|Q) finish ;;
+    *) ;;
+  esac
+done
+'''
+
+[[customizations.files]]
+path = "/etc/sudoers.d/svc-satellite"
+mode = "0440"
+user = "root"
+group = "root"
+data = """
+# Satellite remote execution (effective user method: sudo)
+svc-satellite ALL=(ALL) NOPASSWD: ALL
+"""
+
+# RHEL's stock secure_path omits /usr/local/*, so `sudo host-setup` fails with
+# "command not found". sudoers.d is included last, and last Defaults wins.
+# Filename must stay dot-free or sudo skips the file.
+[[customizations.files]]
+path = "/etc/sudoers.d/secure-path"
+mode = "0440"
+user = "root"
+group = "root"
+data = """
+Defaults secure_path = /usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+"""
+
+# --- Warning banner --------------------------------------------------------
+# Canonical text: files/etc_issue, copied to /etc/issue and /etc/issue.net.
+# Never hand-edit these two blocks; edit files/etc_issue and run
+# python3 tools/embed-banner.py. The login_banner_text regex in the build's
+# tailoring comes from the same file - if they drift, the host shows the right
+# banner and banner_etc_issue still fails. See BUILD.md, "Warning banner".
+[[customizations.files]]
+path = "/etc/issue"
+mode = "0644"
+user = "root"
+group = "root"
+data = '''
+CHANGE_ME - this image has no approved warning banner configured.
+Replace every line of this file with the approved warning banner, verbatim and
+including its line breaks, then run:  python3 tools/embed-banner.py
+'''
+
+[[customizations.files]]
+path = "/etc/issue.net"
+mode = "0644"
+user = "root"
+group = "root"
+data = '''
+CHANGE_ME - this image has no approved warning banner configured.
+Replace every line of this file with the approved warning banner, verbatim and
+including its line breaks, then run:  python3 tools/embed-banner.py
+'''
+
+# JSON tailoring consumed by [customizations.openscap.json_tailoring] above.
+# The stage reads it from inside the tree, so it has to be a real file in the
+# image. Generated - never hand-edit: change files/stig-exclusions or
+# files/etc_issue, then run python3 tools/make-tailoring.py.
+[[customizations.files]]
+path = "/etc/stig-tailoring.json"
+mode = "0644"
+user = "root"
+group = "root"
+data = '''
+{
+  "profiles": [
+    {
+      "id": "xccdf_org.ssgproject.content_profile_stig_tailored",
+      "base_profile_id": "xccdf_org.ssgproject.content_profile_stig",
+      "title": "DISA STIG for RHEL 9 with documented exceptions",
+      "rules": {
+        "xccdf_org.ssgproject.content_rule_sudo_remove_nopasswd": {
+          "evaluate": false
+        },
+        "xccdf_org.ssgproject.content_rule_aide_build_database": {
+          "evaluate": false
+        },
+        "xccdf_org.ssgproject.content_rule_sshd_disable_gssapi_auth": {
+          "evaluate": false
+        },
+        "xccdf_org.ssgproject.content_rule_mount_option_home_noexec": {
+          "evaluate": false
+        },
+        "xccdf_org.ssgproject.content_rule_fips_crypto_subpolicy": {
+          "evaluate": false
+        }
+      },
+      "variables": {
+        "xccdf_org.ssgproject.content_value_login_banner_text": {
+          "value": "^(CHANGE_ME[\\s\\n]+\\-[\\s\\n]+this[\\s\\n]+image[\\s\\n]+has[\\s\\n]+no[\\s\\n]+approved[\\s\\n]+warning[\\s\\n]+banner[\\s\\n]+configured\\.[\\s\\n]+Replace[\\s\\n]+every[\\s\\n]+line[\\s\\n]+of[\\s\\n]+this[\\s\\n]+file[\\s\\n]+with[\\s\\n]+the[\\s\\n]+approved[\\s\\n]+warning[\\s\\n]+banner,[\\s\\n]+verbatim[\\s\\n]+and[\\s\\n]+including[\\s\\n]+its[\\s\\n]+line[\\s\\n]+breaks,[\\s\\n]+then[\\s\\n]+run:[\\s\\n]+python3[\\s\\n]+tools/embed\\-banner\\.py)$"
+        },
+        "xccdf_org.ssgproject.content_value_dconf_login_banner_text": {
+          "value": "^(CHANGE_ME[\\s\\n]+\\-[\\s\\n]+this[\\s\\n]+image[\\s\\n]+has[\\s\\n]+no[\\s\\n]+approved[\\s\\n]+warning[\\s\\n]+banner[\\s\\n]+configured\\.[\\s\\n]+Replace[\\s\\n]+every[\\s\\n]+line[\\s\\n]+of[\\s\\n]+this[\\s\\n]+file[\\s\\n]+with[\\s\\n]+the[\\s\\n]+approved[\\s\\n]+warning[\\s\\n]+banner,[\\s\\n]+verbatim[\\s\\n]+and[\\s\\n]+including[\\s\\n]+its[\\s\\n]+line[\\s\\n]+breaks,[\\s\\n]+then[\\s\\n]+run:[\\s\\n]+python3[\\s\\n]+tools/embed\\-banner\\.py)$"
+        },
+        "xccdf_org.ssgproject.content_value_login_banner_contents": {
+          "value": "CHANGE_ME - this image has no approved warning banner configured.\\nReplace every line of this file with the approved warning banner, verbatim and\\nincluding its line breaks, then run:  python3 tools/embed-banner.py"
+        },
+        "xccdf_org.ssgproject.content_value_dconf_login_banner_contents": {
+          "value": "CHANGE_ME - this image has no approved warning banner configured. Replace every line of this file with the approved warning banner, verbatim and including its line breaks, then run: python3 tools/embed-banner.py"
+        },
+        "xccdf_org.ssgproject.content_value_var_system_crypto_policy": {
+          "value": "FIPS:AD-SUPPORT:STIG"
+        }
+      }
+    }
+  ]
+}
+'''
+
+# Cockpit drops /etc/issue.d/cockpit.issue, which agetty appends to the banner.
+# Image Builder cannot delete files, so remove it with tmpfiles instead: "r" runs
+# in sysinit.target, long before getty, and runs again on every boot - so a later
+# cockpit-ws install or update cannot quietly put the line back.
+[[customizations.files]]
+path = "/etc/tmpfiles.d/zz-remove-cockpit-issue.conf"
+mode = "0644"
+user = "root"
+group = "root"
+data = """
+r /etc/issue.d/cockpit.issue
+"""
+
+[[customizations.files]]
+path = "/etc/profile.d/zz-host-setup-hint.sh"
+mode = "0644"
+user = "root"
+group = "root"
+data = '''
+# shellcheck shell=sh
+# Login hint until host-setup has been run or skipped
+if [ ! -e /etc/host-setup.done ] && [ -t 1 ]; then
+  printf '\n  \033[1mThis host has not been set up yet.\033[0m\n'
+  printf '  Run:  sudo host-setup\n'
+  printf '  Or:   sudo host-setup --skip   (if cloud-init / VMware customization already did it)\n\n'
+fi
+'''
+
+# --- cloud-init defaults ---------------------------------------------------
+# Never replace /etc/cloud/cloud.cfg itself: it holds the module lists.
+[[customizations.files]]
+path = "/etc/cloud/cloud.cfg.d/90-rhel98-stig.cfg"
+mode = "0644"
+user = "root"
+group = "root"
+data = """
+# Image defaults; user-data can override both. Don't "simplify" either away.
+users: []          # accounts are baked in - no cloud-user
+ssh_pwauth: unchanged   # keep what the image set
+# VMware Tools hands customization specs to cloud-init only while this is false.
+# Inert on KVM (only open-vm-tools and DataSourceVMware read it).
+# Stock RHEL cloud.cfg says false already; pinned so an update can't bring back
+# the Perl engine. open-vm-tools reads cloud.cfg.d as well as cloud.cfg.
+disable_vmware_customization: false
+"""

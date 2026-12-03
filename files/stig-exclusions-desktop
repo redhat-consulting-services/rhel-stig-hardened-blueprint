@@ -1,0 +1,20 @@
+# Desktop-only overlay on files/stig-exclusions.
+#   bare rule ID  = add to the base list
+#   !rule ID      = drop from the base list
+# Applied by tools/make-tailoring.py for blueprints/rhel98-stig-desktop.toml.
+# Every entry here must also be in exceptions.md.
+
+# No svc-satellite on the desktop image, so nothing needs NOPASSWD sudo. The
+# break-glass localadmin authenticates for sudo like any other user.
+!xccdf_org.ssgproject.content_rule_sudo_remove_nopasswd
+
+# The whole point of this image is a graphical session. STIG's default posture is
+# that a GUI is not installed; these two enforce that and must come out.
+# The 16 dconf_gnome_*/gnome_gdm_* rules stay SELECTED and are what actually
+# hardens the desktop - do not add them here.
+xccdf_org.ssgproject.content_rule_xwindows_remove_packages
+xccdf_org.ssgproject.content_rule_xwindows_runlevel_target
+
+# Needed to join Active Directory (exceptions.md). Crypto policy FIPS:AD-SUPPORT:STIG (files/stig-variables-desktop); same reason
+# as files/stig-exclusions-virtual.
+xccdf_org.ssgproject.content_rule_fips_crypto_subpolicy
