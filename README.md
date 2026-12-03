@@ -604,3 +604,8 @@ sudo host-setup        # menu option 8
 | Satellite REX job fails with "Permission denied (publickey)" | The Capsule's key is missing from `~svc-satellite/.ssh/authorized_keys`, or the account has expired. See [Day-2 management](#day-2-management-with-satellite). |
 
 **Need an exception?** An exception is made only when a STIG control stops something we need from working. Ask the image team: they document what breaks, why it's needed and why loosening the restriction is acceptable in [exceptions.md](exceptions.md), and build it into the next image release. Never change hardening by hand on individual hosts: an undocumented change is an unrecorded finding, and the next scan reports it.
+
+## License
+
+Copyright 2026 Red Hat Consulting Services. Licensed under the Apache License 2.0;
+see [LICENSE](LICENSE) and [NOTICE](NOTICE).
